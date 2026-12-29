@@ -664,6 +664,35 @@ export async function createApprovalPolicy(db: D1Database, input: {
   await audit(db, { type: 'owner' }, 'approval_policy.create', 'approval_policy', inserted!.id,
     `${input.maxRisk ?? 'low'}-risk${agentId ? ` agent #${agentId}` : ' any agent'}${actionType ? ` ${actionType}` : ''}`);
   const row = await db.prepare(`${POLICY_SELECT} WHERE p.id = ?`).bind(inserted!.id).first<any>();
+  // Retroactive auto-approve: clear already-pending approvals this new trust
+  // rule covers, using the same agent/category/maxRisk rules as matchingPolicy.
+  // NEVER spend/payment/purchase - those always wait for the owner.
+  try {
+    const maxRisk = input.maxRisk ?? 'low';
+    const { results: pending } = await db.prepare(
+      `${APPROVAL_SELECT}WHERE ap.status = 'pending' AND ap.expired_at IS NULL AND (ap.expires_at IS NULL OR ap.expires_at > ?) ORDER BY ap.id ASC LIMIT 500`,
+    ).bind(ts).all<any>();
+    for (const ap of pending) {
+      const action = safeJson(ap.action_json, {}) as ApprovalAction;
+      if (action.type && ['spend', 'payment', 'purchase'].includes(action.type)) continue;
+      if (agentId != null && agentId !== ap.requested_by_agent_id) continue;
+      if (actionType != null && actionType !== action.type) continue;
+      const risk = ap.risk ?? 'normal';
+      if (maxRisk === 'low' && risk !== 'low') continue;
+      if (maxRisk === 'normal' && risk === 'high') continue;
+      const decidedAt = nowIso();
+      const note = `Auto-approved by policy #${inserted!.id} (trust rule)`;
+      const claimed = await db.prepare(
+        `UPDATE approvals SET status = 'approved', owner_note = ?, decided_at = ?, auto_approved = 1, policy_id = ? WHERE id = ? AND status = 'pending' AND expired_at IS NULL AND (expires_at IS NULL OR expires_at > ?) RETURNING id`,
+      ).bind(note, decidedAt, inserted!.id, ap.id, decidedAt).first<{ id: number }>();
+      if (!claimed) continue;
+      await audit(db, { type: 'system', scope: 'approval_policy' }, 'approval.auto_approved', 'approval', ap.id, note);
+      try {
+        const messageId = await notifyAgent(db, ap.requested_by_agent_id, `Auto-approved by owner policy #${inserted!.id}: "${ap.title}". Trust rule; proceed and report completion.`, ap.task_id ?? null);
+        await db.prepare('UPDATE approvals SET decision_message_id = ? WHERE id = ?').bind(messageId, ap.id).run();
+      } catch { /* notification may predate 0008 */ }
+    }
+  } catch { /* pre-0008 database: policy creation still succeeds */ }
   return policyView(row);
 }
 
