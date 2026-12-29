@@ -1044,8 +1044,8 @@ function PoliciesCard({ policies, agents, applyHome }: {
           </div>
           {error && <div className="banner error" role="alert">{error}</div>}
           <div className="form-actions">
-            <button className="primary" disabled={busy}>
-              {busy ? 'Adding…' : 'Auto-approve all risk (except spend) matching this'}
+            <button className="primary" disabled={busy} style={{ whiteSpace: 'normal', textAlign: 'center', height: 'auto', lineHeight: 1.35, padding: '10px 14px', maxWidth: '100%' }}>
+              {busy ? 'Adding…' : 'Auto-approve all risk (except spend)'}
             </button>
           </div>
         </form>
