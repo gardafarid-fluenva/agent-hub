@@ -986,7 +986,7 @@ function PoliciesCard({ policies, agents, applyHome }: {
     try {
       const res = await api<{ home: HomeData }>('/api/approval-policies', {
         method: 'POST',
-        body: { agentSlug: agentSlug || null, actionType: actionType || null },
+        body: { agentSlug: agentSlug || null, actionType: actionType || null, maxRisk: 'high' },
       });
       applyHome(res.home);
     } catch (err) {
@@ -1007,8 +1007,8 @@ function PoliciesCard({ policies, agents, applyHome }: {
       <h2 className="section-title">Trust rules</h2>
       <div className="card">
         <p className="muted" style={{ marginTop: 0 }}>
-          Auto-approve <strong>low-risk only</strong>, per agent and category.
-          Normal and high risk always wait for you. Every auto-approval is audited
+          Auto-approve <strong>all risk levels</strong> except spend/payment/purchase, per agent and category.
+          Spend/payment/purchase always wait for you. Every auto-approval is audited
           and labelled; revoke any rule instantly.
         </p>
         {active.length === 0 && <p className="muted">No trust rules yet. Everything waits for your tap.</p>}
@@ -1016,7 +1016,7 @@ function PoliciesCard({ policies, agents, applyHome }: {
           <div key={p.id} className="key-row">
             <span>
               <strong>{p.agentName ?? 'Any agent'}</strong>
-              {' · '}{p.actionType ?? 'any category'} · low risk
+              {' · '}{p.actionType ?? 'any category'} · up to {p.maxRisk ?? 'low'} risk
               {p.expiresAt ? ` · until ${fmtTime(p.expiresAt)}` : ''}
             </span>
             <button className="link-btn danger-text" onClick={() => void revoke(p.id)}>Revoke</button>
@@ -1045,7 +1045,7 @@ function PoliciesCard({ policies, agents, applyHome }: {
           {error && <div className="banner error" role="alert">{error}</div>}
           <div className="form-actions">
             <button className="primary" disabled={busy}>
-              {busy ? 'Adding…' : 'Auto-approve low-risk matching this'}
+              {busy ? 'Adding…' : 'Auto-approve all risk (except spend) matching this'}
             </button>
           </div>
         </form>
