@@ -639,7 +639,7 @@ export async function listApprovalPolicies(db: D1Database) {
 
 export async function createApprovalPolicy(db: D1Database, input: {
   agentId?: number | null; agentSlug?: string | null; actionType?: string | null;
-  note?: string; expiresAt?: string | null;
+  note?: string; expiresAt?: string | null; maxRisk?: 'low' | 'normal' | 'high';
 }) {
   let agentId = input.agentId ?? null;
   if (input.agentSlug) {
@@ -658,11 +658,11 @@ export async function createApprovalPolicy(db: D1Database, input: {
   const ts = nowIso();
   const inserted = await db.prepare(
     `INSERT INTO approval_policies (agent_id, action_type, max_risk, enabled, note, created_at, updated_at, expires_at)
-     VALUES (?, ?, 'low', 1, ?, ?, ?, ?) RETURNING id`,
-  ).bind(agentId, actionType, (input.note ?? '').slice(0, 500), ts, ts, input.expiresAt ?? null)
+     VALUES (?, ?, ?, 1, ?, ?, ?, ?) RETURNING id`,
+  ).bind(agentId, actionType, input.maxRisk ?? 'low', (input.note ?? '').slice(0, 500), ts, ts, input.expiresAt ?? null)
     .first<{ id: number }>();
   await audit(db, { type: 'owner' }, 'approval_policy.create', 'approval_policy', inserted!.id,
-    `low-risk${agentId ? ` agent #${agentId}` : ' any agent'}${actionType ? ` ${actionType}` : ''}`);
+    `${input.maxRisk ?? 'low'}-risk${agentId ? ` agent #${agentId}` : ' any agent'}${actionType ? ` ${actionType}` : ''}`);
   const row = await db.prepare(`${POLICY_SELECT} WHERE p.id = ?`).bind(inserted!.id).first<any>();
   return policyView(row);
 }
@@ -680,17 +680,17 @@ export async function revokeApprovalPolicy(db: D1Database, id: number) {
 }
 
 async function matchingPolicy(db: D1Database, agentId: number, risk: string, action: ApprovalAction) {
-  // Trust graduation stops at low risk. Normal/high always wait for the owner.
-  if (risk !== 'low') return null;
+  // Owner fork: all risk levels may auto-approve; spend/payment/purchase never auto-approve.
+  if (action.type && ['spend','payment','purchase'].includes(action.type)) return null;
   try {
     return await db.prepare(
       `SELECT * FROM approval_policies
-        WHERE enabled = 1 AND revoked_at IS NULL AND max_risk = 'low'
+        WHERE enabled = 1 AND revoked_at IS NULL AND (max_risk = 'high' OR (max_risk = 'normal' AND ? != 'high') OR ? = 'low')
           AND (agent_id IS NULL OR agent_id = ?)
           AND (action_type IS NULL OR action_type = ?)
           AND (expires_at IS NULL OR expires_at > ?)
         ORDER BY (agent_id IS NOT NULL) DESC, (action_type IS NOT NULL) DESC, id ASC LIMIT 1`,
-    ).bind(agentId, action.type ?? '', nowIso()).first<any>();
+    ).bind(risk, risk, agentId, action.type ?? '', nowIso()).first<any>();
   } catch { return null; } // pre-0008 database
 }
 
@@ -733,7 +733,7 @@ export async function requestApproval(
   const policy = await matchingPolicy(db, agentId, risk, action);
   const ts = nowIso();
   const status = policy ? 'approved' : 'pending';
-  const note = policy ? `Auto-approved by policy #${policy.id} (low-risk trust rule)` : '';
+  const note = policy ? `Auto-approved by policy #${policy.id} (trust rule)` : '';
   let inserted: { id: number } | null;
   try {
     inserted = await db.prepare(
@@ -769,7 +769,7 @@ export async function requestApproval(
     await audit(db, { type: 'system', scope: 'approval_policy' },
       'approval.auto_approved', 'approval', inserted!.id, `policy #${policy.id}`);
     const messageId = await notifyAgent(db, agentId,
-      `Auto-approved by owner policy #${policy.id}: "${title}". Low-risk trust rule; proceed and report completion.`,
+      `Auto-approved by owner policy #${policy.id}: "${title}". Trust rule; proceed and report completion.`,
       input.taskId ?? null);
     await db.prepare('UPDATE approvals SET decision_message_id = ? WHERE id = ?')
       .bind(messageId, inserted!.id).run().catch(() => undefined);
