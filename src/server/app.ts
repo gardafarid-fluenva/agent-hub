@@ -631,7 +631,7 @@ app.post('/api/approvals/batch-approve', requireOwner, async (c) => {
   } catch (err) { return fail(c, err); }
 });
 
-// Trust-graduation policies: owner-only, low-risk only, revocable, audited.
+// Trust-graduation policies: owner-only, all risk except spend/payment/purchase, revocable, audited.
 app.get('/api/approval-policies', requireOwner, async (c) =>
   c.json({ policies: await listApprovalPolicies(c.env.DB) }));
 
@@ -642,7 +642,7 @@ app.post('/api/approval-policies', requireOwner, async (c) => {
       agentSlug: z.string().max(40).nullable().optional(),
       actionType: z.string().max(40).nullable().optional(),
       note: z.string().max(500).optional(),
-      expiresAt: z.string().datetime().nullable().optional(),
+      expiresAt: z.string().datetime().nullable().optional(), maxRisk: z.enum(['low','normal','high']).optional(),
     }).parse(await bodyJson(c));
     const policy = await createApprovalPolicy(c.env.DB, input);
     return c.json({ policy, home: await buildHome(c.env.DB) }, 201);
